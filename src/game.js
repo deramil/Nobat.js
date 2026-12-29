@@ -13,7 +13,7 @@ export function defineGame({ setup, moves, endIf, view = (state) => state }) {
       const apply = handlers.get(move);
       if (action !== "move" || player !== game.turn || !apply) return false;
       const context = { state: game.state, player };
-      // Each command starts with a fresh SQLite snapshot. Rejecting discards edits.
+      // Each command starts with a fresh room snapshot. Rejecting discards edits.
       const accepted = apply(context, args);
       if (accepted === false) return false;
       if (accepted !== undefined && accepted !== true)

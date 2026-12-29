@@ -61,14 +61,13 @@ export function attachRoomSocket(
     send(ws, { type: "messages", room: id, messages: channel.messages });
     presence(channel);
   }
-  let source;
-  const unsubscribe = rooms.subscribe((id) => {
+  const unsubscribe = rooms.subscribe((id, source) => {
     const sockets = accounts.get(id);
     if (!sockets) return;
     const summary = rooms.summary(id);
     for (const ws of sockets) {
       const data =
-        ws !== source && ws.kind ? rooms.state(id, ws.kind) : undefined;
+        ws.origin !== source && ws.kind ? rooms.state(id, ws.kind) : undefined;
       send(ws, { type: "change", summary, data });
       attach(ws, ws.kind === summary.active ? summary.room : null);
     }
@@ -104,13 +103,21 @@ export function attachRoomSocket(
         send(peer, { type: "chat", room: ws.room, message });
     }
   }
+  function background(job) {
+    Promise.resolve()
+      .then(job)
+      .catch((error) => wss.emit("storageError", error));
+  }
   wss.on("connection", (ws) => {
+    ws.origin = Symbol("socket");
+    let pending = Promise.resolve(),
+      backlog = 0;
     ws.alive = true;
     const timeout = setTimeout(() => ws.terminate(), 8000);
     ws.on("error", () => ws.terminate());
     ws.on("pong", () => {
       ws.alive = true;
-      if (ws.player) rooms.renew(ws.player, ws.kind);
+      if (ws.player) background(() => rooms.renew(ws.player, ws.kind));
     });
     ws.on("close", () => {
       clearTimeout(timeout);
@@ -120,67 +127,82 @@ export function attachRoomSocket(
       group?.delete(ws);
       if (!group?.size) accounts.delete(ws.player);
       if (room && ![...(group ?? [])].some((peer) => peer.seatRoom === room))
-        rooms.disconnected(ws.player, room);
+        background(() => rooms.disconnected(ws.player, room));
     });
     let second = 0,
       frames = 0,
       requests = 0,
       chats = 0;
-    ws.on("message", (bytes, binary) => {
-      try {
-        const tick = Math.floor(Date.now() / 1000);
-        if (tick !== second) {
-          second = tick;
-          frames = requests = chats = 0;
-        }
-        if (binary) {
-          if (++frames > 40 || !ws.player) return ws.close(1008);
-          return relay(ws, bytes, true);
-        }
-        if (++requests > 40) return ws.close(1008);
-        const packet = JSON.parse(bytes.toString());
-        if (!ws.player) {
-          if (packet.type !== "auth" || !(ws.player = rooms.login(packet)))
-            return ws.close(1008);
-          clearTimeout(timeout);
-          const group = accounts.get(ws.player) ?? new Set();
-          group.add(ws);
-          accounts.set(ws.player, group);
-          send(ws, {
-            type: "ready",
-            id: ws.player,
-            summary: rooms.summary(ws.player),
-          });
-          return;
-        }
-        if (packet.type === "leave") {
-          ws.kind = null;
-          attach(ws, null);
-          return;
-        }
-        if (packet.type === "call") {
-          const { seq, kind, body } = packet;
-          if (
-            !Number.isSafeInteger(seq) ||
-            !rooms.supports(kind) ||
-            typeof body?.action !== "string"
-          )
-            return ws.close(1008);
-          ws.kind = kind;
-          source = ws;
-          const data = rooms.command(ws.player, kind, body);
-          send(ws, { type: "reply", seq, data });
-          attach(ws, data.game && !data.game.result ? data.game.id : null);
-          return;
-        }
-        if (packet.type === "chat" && ++chats > 4)
-          return send(ws, { type: "slow", room: ws.room });
-        relay(ws, packet, false);
-      } catch {
-        ws.close(1008);
-      } finally {
-        source = undefined;
+    async function receive(packet) {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (!ws.player) {
+        if (packet.type !== "auth" || !(ws.player = await rooms.login(packet)))
+          return ws.close(1008);
+        if (ws.readyState !== WebSocket.OPEN) return;
+        clearTimeout(timeout);
+        const group = accounts.get(ws.player) ?? new Set();
+        group.add(ws);
+        accounts.set(ws.player, group);
+        send(ws, {
+          type: "ready",
+          id: ws.player,
+          summary: rooms.summary(ws.player),
+        });
+        return;
       }
+      if (packet.type === "leave") {
+        ws.kind = null;
+        attach(ws, null);
+        return;
+      }
+      if (packet.type === "call") {
+        const { seq, kind, body } = packet;
+        if (
+          !Number.isSafeInteger(seq) ||
+          !rooms.supports(kind) ||
+          typeof body?.action !== "string"
+        )
+          return ws.close(1008);
+        ws.kind = kind;
+        const data = await rooms.command(ws.player, kind, body, ws.origin);
+        if (ws.readyState !== WebSocket.OPEN) return;
+        send(ws, { type: "reply", seq, data });
+        attach(ws, data.game && !data.game.result ? data.game.id : null);
+        return;
+      }
+      if (packet.type === "chat" && ++chats > 4)
+        return send(ws, { type: "slow", room: ws.room });
+      relay(ws, packet, false);
+    }
+    ws.on("message", (bytes, binary) => {
+      const tick = Math.floor(Date.now() / 1000);
+      if (tick !== second) {
+        second = tick;
+        frames = requests = chats = 0;
+      }
+      if (binary) {
+        if (++frames > 40 || !ws.player) return ws.close(1008);
+        return relay(ws, bytes, true);
+      }
+      if (++requests > 40 || backlog >= 40) return ws.close(1008);
+      let packet;
+      try {
+        packet = JSON.parse(bytes);
+      } catch {
+        return ws.close(1008);
+      }
+      if (!packet || typeof packet !== "object") return ws.close(1008);
+      // A slow login or write must not let subsequent frames overtake it.
+      backlog++;
+      pending = pending
+        .then(() => receive(packet))
+        .catch((error) => {
+          ws.close(1011);
+          wss.emit("storageError", error);
+        })
+        .finally(() => {
+          backlog--;
+        });
     });
   });
   const heartbeat = setInterval(() => {

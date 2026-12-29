@@ -13,39 +13,26 @@ function defaults(kind, seconds = 300, target = 1) {
     return { seconds, target, increment: 0 };
 }
 
-export function createRooms({
-  db,
-  games: adapters,
-  extensions = {},
-  now = Date.now,
-  authenticate,
-  settingsFor = defaults,
-  decode = JSON.parse,
-  linkBase = () => null,
-}) {
+export function createEngine(
+  store,
+  notify,
+  {
+    games: adapters,
+    extensions = {},
+    now = Date.now,
+    authenticate,
+    settingsFor = defaults,
+    decode = JSON.parse,
+    linkBase = () => null,
+  },
+) {
   const games = new Map(
     adapters instanceof Map ? adapters : Object.entries(adapters),
   );
   if (!games.size) throw new TypeError("Register at least one game");
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS room_players(
-      id INTEGER PRIMARY KEY, account TEXT UNIQUE NOT NULL, pool TEXT NOT NULL, game INTEGER
-    );
-    CREATE TABLE IF NOT EXISTS rooms(
-      id INTEGER PRIMARY KEY, deadline INTEGER, data TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS room_deadline ON rooms(deadline);
-  `);
-  const queue = new Map(),
-    listeners = new Set();
-  const notify = (id) => {
-    for (const listener of listeners) listener(id);
-  };
-  const player = (id) =>
-    db.prepare("SELECT * FROM room_players WHERE id=?").get(id);
-  const invites = createInvites(db, player, queue, notify, now);
-  const room = (id) =>
-    decode(db.prepare("SELECT data FROM rooms WHERE id=?").get(id).data);
+  const { db, player, queue } = store;
+  const invites = createInvites(store, player, queue, notify, now);
+  const room = (id) => decode(store.room(id));
   const context = {
     db,
     player,
@@ -75,30 +62,17 @@ export function createRooms({
       pool = "guest";
       account = createHash("sha256").update(guest).digest("hex");
     } else return;
-    db.prepare(
-      "INSERT OR IGNORE INTO room_players(account,pool) VALUES(?,?)",
-    ).run(account, pool);
-    return db
-      .prepare("SELECT id FROM room_players WHERE account=?")
-      .get(account).id;
+    return store.login(account, pool);
   }
   function save(g, result) {
     const affected = new Set([g.w.id, g.b.id]);
-    db.exec("BEGIN");
-    try {
+    store.transaction(() => {
       if (!g.id) {
         for (const { host, target } of invites.clear(g.w.id, g.b.id)) {
           affected.add(host);
           if (target) affected.add(target);
         }
-        g.id = db
-          .prepare("INSERT INTO rooms(data) VALUES('{}')")
-          .run().lastInsertRowid;
-        db.prepare("UPDATE room_players SET game=? WHERE id IN (?,?)").run(
-          g.id,
-          g.w.id,
-          g.b.id,
-        );
+        g.id = store.allocate(g.w.id, g.b.id);
       }
       if (result) {
         g.phase = "finished";
@@ -107,16 +81,8 @@ export function createRooms({
         games.get(g.kind).finish?.(g);
       }
       g.version++;
-      db.prepare("UPDATE rooms SET data=?,deadline=? WHERE id=?").run(
-        JSON.stringify(g),
-        deadline(g),
-        g.id,
-      );
-      db.exec("COMMIT");
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
+      store.save(g.id, JSON.stringify(g), deadline(g));
+    });
     queue.delete(g.w.id);
     queue.delete(g.b.id);
     for (const id of affected) notify(id);
@@ -183,15 +149,13 @@ export function createRooms({
         queue.delete(id);
         notify(id);
       }
-    for (const row of db
-      .prepare("SELECT data FROM rooms WHERE deadline<=?")
-      .all(time))
-      expire(decode(row.data), time);
+    for (const row of store.due(time)) expire(decode(row.data), time);
   }
   function renew(id, kind) {
     if (multiplayer.has(kind)) return multiplayer.get(kind).renew(id);
     const q = queue.get(id);
-    if (q && q.kind === kind && q.seen + lease > now()) q.seen = now();
+    if (q && q.kind === kind && q.seen + lease > now())
+      queue.set(id, { ...q, seen: now() });
   }
   function disconnected(id, roomId) {
     if (!roomId || player(id)?.game !== roomId) return;
@@ -211,21 +175,10 @@ export function createRooms({
       g.left = true;
     } else g.phase = "cancelled";
     g.version++;
-    db.exec("BEGIN");
-    try {
-      const clear = db.prepare(
-        "UPDATE room_players SET game=NULL WHERE id=? AND game=?",
-      );
-      for (const id of leaving) clear.run(id, g.id);
-      db.prepare("UPDATE rooms SET data=? WHERE id=?").run(
-        JSON.stringify(g),
-        g.id,
-      );
-      db.exec("COMMIT");
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
+    store.transaction(() => {
+      for (const id of leaving) store.release(id, g.id);
+      store.save(g.id, JSON.stringify(g), deadline(g));
+    });
     for (const id of [g.w.id, g.b.id]) {
       if (leaving.includes(id) || player(id).game === g.id) notify(id);
     }
@@ -407,9 +360,5 @@ export function createRooms({
     disconnected,
     sweep,
     supports: (kind) => multiplayer.has(kind) || games.has(kind),
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
   };
 }

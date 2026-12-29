@@ -2,35 +2,13 @@ import { randomBytes } from "node:crypto";
 
 const lifetime = 10 * 60 * 1000;
 
-export function createInvites(db, player, queue, notify, now) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS room_invites(
-      host INTEGER PRIMARY KEY, target INTEGER, token TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, kind TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS room_inbox ON room_invites(target);
-    CREATE INDEX IF NOT EXISTS room_expiry ON room_invites(expires);
-  `);
-  const outgoing = (id) =>
-    db
-      .prepare(
-        "SELECT kind,token,target,expires FROM room_invites WHERE host=? AND expires>?",
-      )
-      .get(id, now());
-  const inbox = (id) =>
-    db
-      .prepare(
-        "SELECT kind,host,token,expires FROM room_invites WHERE target=? AND expires>? ORDER BY expires DESC",
-      )
-      .all(id, now());
-  const remove = (token) =>
-    db.prepare("DELETE FROM room_invites WHERE token=?").run(token);
+export function createInvites(store, player, queue, notify, now) {
+  const outgoing = (id) => store.outgoing(id, now());
+  const inbox = (id) => store.inbox(id, now());
+  const { remove, clear } = store;
   const busy = (p) => p.game || queue.has(p.id) || outgoing(p.id);
   function sweep() {
-    for (const entry of db
-      .prepare(
-        "DELETE FROM room_invites WHERE expires<=? RETURNING host,target",
-      )
-      .all(now())) {
+    for (const entry of store.expire(now())) {
       notify(entry.host);
       if (entry.target) notify(entry.target);
     }
@@ -44,17 +22,13 @@ export function createInvites(db, player, queue, notify, now) {
       if (busy(other) || inbox(target).length >= 12) return "unavailable";
     }
     const token = randomBytes(24).toString("hex");
-    db.prepare(
-      "INSERT INTO room_invites(host,target,token,expires,kind) VALUES(?,?,?,?,?)",
-    ).run(p.id, target, token, now() + lifetime, kind);
+    store.invite(p.id, target, token, now() + lifetime, kind);
     if (target) notify(target);
     notify(p.id);
   }
   function lookup(p, token, kind) {
     if (typeof token !== "string" || !/^[a-f0-9]{48}$/.test(token)) return;
-    const entry = db
-      .prepare("SELECT * FROM room_invites WHERE token=? AND expires>?")
-      .get(token, now());
+    const entry = store.lookup(token, now());
     if (
       !entry ||
       entry.kind !== kind ||
@@ -94,14 +68,6 @@ export function createInvites(db, player, queue, notify, now) {
     }
     if (busy(p)) return "unavailable";
     match(p, host, now(), true, kind);
-  }
-  // Match creation consumes every outstanding invitation for either seat.
-  function clear(a, b) {
-    return db
-      .prepare(
-        "DELETE FROM room_invites WHERE host IN (?,?) OR target IN (?,?) RETURNING host,target",
-      )
-      .all(a, b, a, b);
   }
   return { create, respond, lookup, outgoing, inbox, sweep, clear };
 }

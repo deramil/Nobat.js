@@ -1,20 +1,61 @@
 {
   "name": "@deramil/nobat",
-  "version": "0.1.0",
-  "description": "Self-hosted rooms, matchmaking and authoritative turns for two-player Node.js games.",
+  "version": "0.2.0",
+  "description": "Self-hosted multiplayer rooms, matchmaking, clocks and WebSockets with pluggable storage for turn-based games.",
   "license": "GPL-3.0-only",
-  "repository": "github:deramil/nobat.js",
+  "repository": "github:deramil/Nobat.js",
   "type": "module",
   "exports": {
     ".": "./src/index.js",
     "./client": "./src/client.js"
   },
-  "files": ["src", "LICENSE", "README.fa.md", "CHANGELOG.md"],
-  "engines": { "node": ">=23.11" },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.fa.md",
+    "CHANGELOG.md",
+    "STORAGE.md",
+    "PROTOCOL.md"
+  ],
+  "engines": {
+    "node": ">=23.11"
+  },
   "scripts": {
     "start": "node examples/tic-tac-toe/server.js",
     "test": "node --test"
   },
-  "keywords": ["multiplayer", "turn-based", "matchmaking", "websocket", "sqlite"],
-  "dependencies": { "ws": "^8.23.4" }
+  "keywords": [
+    "multiplayer",
+    "turn-based",
+    "matchmaking",
+    "websocket",
+    "sqlite",
+    "postgres",
+    "mysql",
+    "mongodb",
+    "redis"
+  ],
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "peerDependencies": {
+    "pg": "^8.11.0",
+    "mysql2": "^3.9.0",
+    "mongodb": "^6.0.0 || ^7.0.0",
+    "redis": "^4.7.0 || ^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    },
+    "mysql2": {
+      "optional": true
+    },
+    "mongodb": {
+      "optional": true
+    },
+    "redis": {
+      "optional": true
+    }
+  }
 }
