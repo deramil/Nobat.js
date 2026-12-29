@@ -6,7 +6,10 @@ export function sqlBackend(pool, namespace, type) {
   async function query(client, sql, params = []) {
     let index = 0;
     const statement = pg ? sql.replaceAll("?", () => "$" + ++index) : sql;
-    const result = await client.query(statement, params);
+    const result =
+      !pg && params.length
+        ? await client.execute(statement, params)
+        : await client.query(statement, params);
     return pg ? result.rows : result[0];
   }
   const upsert = pg

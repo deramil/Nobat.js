@@ -76,7 +76,7 @@ export async function openBackend(storage) {
     : async () => {
         if (type === "mongodb") await client.close();
         else if (type === "redis") {
-          if (client.isOpen) await client.quit();
+          if (client.isOpen) await client.close();
         } else await client.end();
       };
   try {

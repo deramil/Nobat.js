@@ -197,7 +197,7 @@ async function externalClient(type, url) {
   if (type === "redis") {
     const client = (await import("redis")).createClient({ url });
     await client.connect();
-    return { client, close: () => client.quit() };
+    return { client, close: () => client.close() };
   }
   const client =
     type === "postgres"
