@@ -39,9 +39,9 @@
     "ws": "^8.23.4"
   },
   "peerDependencies": {
-    "pg": "^8.11.0",
-    "mysql2": "^3.9.0",
     "mongodb": "^6.0.0 || ^7.0.0",
+    "mysql2": "^3.9.0",
+    "pg": "^8.11.0",
     "redis": "^4.7.0 || ^5.0.0"
   },
   "peerDependenciesMeta": {
@@ -57,5 +57,11 @@
     "redis": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "mongodb": "6.0.0",
+    "mysql2": "3.9.0",
+    "pg": "8.11.0",
+    "redis": "5.0.0"
   }
 }
