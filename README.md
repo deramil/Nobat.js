@@ -1,10 +1,10 @@
 # Nobat.js
 
-[![Tests](https://github.com/deramil/nobat.js/actions/workflows/test.yml/badge.svg)](https://github.com/deramil/nobat.js/actions/workflows/test.yml) · [فارسی](README.fa.md) · [Game example](examples/tic-tac-toe/game.js) · [Protocol](PROTOCOL.md)
+[![Tests](https://github.com/deramil/nobat.js/actions/workflows/test.yml/badge.svg)](https://github.com/deramil/nobat.js/actions/workflows/test.yml) · [فارسی](README.fa.md) · [Game example](examples/tic-tac-toe/game.js) · [Storage](STORAGE.md) · [Protocol](PROTOCOL.md) · [npm](https://www.npmjs.com/package/@deramil/nobat)
 
 **Run a two-player game on your own Node.js server.** Write the rules as JavaScript functions. Nobat pairs players, checks whose turn it is and sends each player a fresh view of the board over WebSockets. The name comes from نوبت, the Persian word for “turn”.
 
-<img align="right" width="246" src="examples/tic-tac-toe/match.png" alt="A live tic-tac-toe match with two clocks and four moves played">
+<img align="right" width="246" src="https://raw.githubusercontent.com/deramil/Nobat.js/v0.2.0/examples/tic-tac-toe/match.png" alt="A live tic-tac-toe match with two clocks and four moves played">
 
 ## Play the example
 
@@ -19,23 +19,33 @@ npm start
 
 Open [localhost](http://127.0.0.1:3000) in two fresh tabs. Click **Find a match** and **Ready** in each. Play a move, reload the tab and continue. Each tab keeps its guest key in session storage. Duplicating a tab can copy its key.
 
-The demo binds to loopback. Set `PORT` to change the port and `NOBAT_DB` to a SQLite file to keep matches across server restarts. The default database lives in memory.
+The demo binds to loopback. Set `PORT` to change the port and `NOBAT_DB` to a SQLite file to keep matches across server restarts. The demo defaults to memory. Set `NOBAT_STORAGE` to a storage URL to override `NOBAT_DB`.
 
 <br clear="right">
 
 ## Use it in your game
 
-Install the tagged source from GitHub. The package imports as `@deramil/nobat`.
+Start with memory or SQLite. For a network database, install the driver for the backend you use.
 
 ```sh
-npm install "github:deramil/nobat.js#v0.1.0"
+npm install @deramil/nobat
 ```
+
+| Storage | Example `storage` value | Optional driver |
+| --- | --- | --- |
+| Memory | `"memory"` | Built in |
+| SQLite | `"sqlite://games.sqlite"` | Built in |
+| PostgreSQL | `"postgres://localhost/games"` | `pg` |
+| MySQL / MariaDB | `"mysql://localhost/games"` | `mysql2` |
+| MongoDB replica set | `"mongodb://localhost/games?replicaSet=rs0"` | `mongodb` |
+| Redis | `"redis://localhost:6379/0"` | `redis` |
+
+See [storage and migration](STORAGE.md) to reuse an existing pool, add a custom adapter or upgrade a 0.1 installation.
 
 In this example players take one or two stones. Whoever takes the last stone wins. Save the code as `server.mjs` and run `node server.mjs`.
 
 ```js
 import { createServer } from "node:http";
-import { DatabaseSync } from "node:sqlite";
 import { createRooms, defineGame, attachRoomSocket } from "@deramil/nobat";
 
 const stones = defineGame({
@@ -51,11 +61,15 @@ const stones = defineGame({
   },
 });
 
-const db = new DatabaseSync("games.sqlite");
-const rooms = createRooms({ db, games: { stones } });
+const rooms = await createRooms({
+  storage: process.env.NOBAT_STORAGE || "sqlite://games.sqlite",
+  games: { stones },
+});
 const server = createServer((req, res) => res.writeHead(404).end());
-attachRoomSocket(server, rooms);
-setInterval(rooms.sweep, 500).unref();
+attachRoomSocket(server, rooms).on("storageError", console.error);
+setInterval(async () => {
+  try { await rooms.sweep(); } catch (error) { console.error(error); }
+}, 500).unref();
 server.listen(3000, "127.0.0.1");
 ```
 
@@ -96,13 +110,13 @@ function play({ game, side }) {
 - Both players see the full state by default. For hidden hands, supply `view(state, player)` and return only public data and that player's hand. Results are public.
 - `rooms.sweep()` handles timeouts and expired invitations and queue entries. Keep it running even when clients disconnect.
 
-## Scope of 0.1
+## Scope of 0.2
 
-Run one Node.js process per database. Players, rooms and invitations live in SQLite. Queues, connections and optional chat history live in memory. Reconnection fetches the latest snapshot. Use `onReady` to request `status` after reconnecting. Unacknowledged moves are never automatically replayed.
+Run one Node.js process per storage namespace. Network adapters load players, current rooms and invitations into memory on startup and persist incremental changes before notifying clients. Queues, connections and optional chat history live in memory. Reconnection fetches the latest snapshot. Use `onReady` to request `status` after reconnecting. Unacknowledged moves are never automatically replayed.
 
 The public game helper supports alternating two-player games. [Pocket Arcade](https://github.com/deramil/pocket-arcade) uses lower-level adapters for chess and backgammon, plus its own multiplayer rules for Hokm and Ludo. Those integration hooks are experimental.
 
-For public deployments use HTTPS with WebSocket upgrades at `/ws`, keep guest credentials private and plan storage retention. The demo has no account recovery or automatic deletion of completed games.
+For public deployments use HTTPS with WebSocket upgrades at `/ws`, keep guest credentials private and plan storage retention. The demo has no account recovery. SQLite retains completed games.
 
 ## Development
 

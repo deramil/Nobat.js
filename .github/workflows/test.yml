@@ -69,4 +69,8 @@ jobs:
           NOBAT_TEST_MARIADB: mariadb://nobat:localtest@127.0.0.1:3307/nobat
           NOBAT_TEST_REDIS: redis://127.0.0.1:6379/0
           NOBAT_TEST_MONGODB: mongodb://127.0.0.1:27017/nobat?replicaSet=rs0&directConnection=true
-        run: node --test test/storage.test.js
+        run: |
+          key=$(docker exec "${{ job.services.mysql.id }}" cat /var/lib/mysql/public_key.pem | node -p "encodeURIComponent(require('node:fs').readFileSync(0,'utf8'))")
+          test -n "$key"
+          export NOBAT_TEST_MYSQL="$NOBAT_TEST_MYSQL?serverPublicKey=$key"
+          node --test test/storage.test.js
