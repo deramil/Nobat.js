@@ -1,0 +1,20 @@
+{
+  "name": "@deramil/nobat",
+  "version": "0.1.0",
+  "description": "Self-hosted rooms, matchmaking and authoritative turns for two-player Node.js games.",
+  "license": "GPL-3.0-only",
+  "repository": "github:deramil/nobat.js",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./src/client.js"
+  },
+  "files": ["src", "LICENSE", "README.fa.md", "CHANGELOG.md"],
+  "engines": { "node": ">=23.11" },
+  "scripts": {
+    "start": "node examples/tic-tac-toe/server.js",
+    "test": "node --test"
+  },
+  "keywords": ["multiplayer", "turn-based", "matchmaking", "websocket", "sqlite"],
+  "dependencies": { "ws": "^8.23.4" }
+}

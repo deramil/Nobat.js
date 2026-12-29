@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+.env
+.env.*
+*.log
+*.sqlite*
+*.tgz
+.DS_Store
